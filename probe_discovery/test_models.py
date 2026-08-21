@@ -1,0 +1,135 @@
+"""Phase 0 zoo. CPU only, hidden dim 32, 4 layers per stack.
+
+Four models, each isolating ONE variable:
+
+  ToyTransformer  - baseline. ModuleList container, readable names.
+  OpaqueNames     - ModuleList container, MEANINGLESS names.  [naming variable]
+  AttrStack       - NO container (named attributes), readable names. [container variable]
+  HiddenInForward - no hookable submodules at all.
+
+ToyTransformer vs OpaqueNames: fully isomorphic, only identifier strings differ.
+ToyTransformer vs AttrStack:   same leaf sequence and parameter count, container differs.
+
+example_inputs() returns a TUPLE, called as model(*example_inputs()).
+"""
+
+import torch
+import torch.nn as nn
+
+D = 32
+B, S = 2, 7
+N_LAYERS = 4
+
+
+# --- readable naming ---------------------------------------------------------
+
+class Block(nn.Module):
+    def __init__(self, d=D):
+        super().__init__()
+        self.norm = nn.LayerNorm(d)
+        self.fc1 = nn.Linear(d, 4 * d)
+        self.fc2 = nn.Linear(4 * d, d)
+
+    def forward(self, x):
+        return x + self.fc2(torch.relu(self.fc1(self.norm(x))))
+
+
+class ToyTransformer(nn.Module):
+    """Baseline: layers.0 .. layers.3 of type Block, then final_norm."""
+
+    def __init__(self, n_layers=N_LAYERS, d=D):
+        super().__init__()
+        self.layers = nn.ModuleList([Block(d) for _ in range(n_layers)])
+        self.final_norm = nn.LayerNorm(d)
+
+    def forward(self, x):
+        for layer in self.layers:
+            x = layer(x)
+        return self.final_norm(x)
+
+    def example_inputs(self):
+        return (torch.randn(B, S, D),)
+
+
+# --- naming variable: same structure, meaningless identifiers ----------------
+
+class Thing(nn.Module):
+    """Same math and same leaf types as Block. Meaningless names."""
+
+    def __init__(self, d=D):
+        super().__init__()
+        self.p = nn.LayerNorm(d)
+        self.q = nn.Linear(d, 4 * d)
+        self.r = nn.Linear(4 * d, d)
+
+    def forward(self, x):
+        return x + self.r(torch.relu(self.q(self.p(x))))
+
+
+class OpaqueNames(nn.Module):
+    """Isomorphic to ToyTransformer. ONLY the identifier strings differ."""
+
+    def __init__(self, n_layers=N_LAYERS, d=D):
+        super().__init__()
+        self.z = nn.ModuleList([Thing(d) for _ in range(n_layers)])
+        self.n = nn.LayerNorm(d)
+
+    def forward(self, x):
+        for t in self.z:
+            x = t(x)
+        return self.n(x)
+
+    def example_inputs(self):
+        return (torch.randn(B, S, D),)
+
+
+# --- container variable: readable names, no ModuleList ----------------------
+
+class AttrStack(nn.Module):
+    """Blocks as plain attributes. Child names are not contiguous integers."""
+
+    def __init__(self, d=D):
+        super().__init__()
+        self.block_a = Block(d)
+        self.block_b = Block(d)
+        self.block_c = Block(d)
+        self.block_d = Block(d)
+        self.final_norm = nn.LayerNorm(d)
+
+    def forward(self, x):
+        x = self.block_d(self.block_c(self.block_b(self.block_a(x))))
+        return self.final_norm(x)
+
+    def example_inputs(self):
+        return (torch.randn(B, S, D),)
+
+
+# --- nothing to hook ---------------------------------------------------------
+
+class HiddenInForward(nn.Module):
+    """Matmuls written straight into forward(). No hookable submodules."""
+
+    def __init__(self, n_layers=N_LAYERS, d=D):
+        super().__init__()
+        self.w_in = nn.ParameterList(
+            [nn.Parameter(torch.randn(d, 4 * d) * 0.02) for _ in range(n_layers)]
+        )
+        self.w_out = nn.ParameterList(
+            [nn.Parameter(torch.randn(4 * d, d) * 0.02) for _ in range(n_layers)]
+        )
+
+    def forward(self, x):
+        for w1, w2 in zip(self.w_in, self.w_out):
+            x = x + torch.relu(x @ w1) @ w2
+        return x
+
+    def example_inputs(self):
+        return (torch.randn(B, S, D),)
+
+
+ZOO = {
+    "ToyTransformer": ToyTransformer,
+    "OpaqueNames": OpaqueNames,
+    "AttrStack": AttrStack,
+    "HiddenInForward": HiddenInForward,
+}
