@@ -12,7 +12,7 @@ ceiling so the chain is monotone and a single threshold is meaningful:
 | method | ceiling | status |
 |---|---|---|
 | `module_tree` | 0.95 | done (Phase 1) |
-| `activation_shape` | 0.80 | Phase 2 |
+| `activation_shape` | 0.80 | done (Phase 2) |
 | `fx` | 0.70 | Phase 3 |
 | `autograd` | 0.40 | Phase 4 |
 
@@ -31,22 +31,28 @@ Both must be run from the repo root.
 ## Layout
 
 ```
-probe_discovery/  contract.py  module_tree.py  test_models.py
-tests/            test_phase0.py  test_phase1.py
-notes/            LIMITATIONS.md  PHASE1_NOTES.md
+probe_discovery/  contract.py  module_tree.py  activation.py  test_models.py
+tests/            test_phase0.py  test_phase1.py  test_phase2.py
+notes/            LIMITATIONS.md  PHASE1_NOTES.md  PHASE2_NOTES.md
 ```
 
 ## Current result
 
-```
-ToyTransformer   ok=True   0.95   4x Block under 'layers'
-OpaqueNames      ok=True   0.95   4x Thing under 'z'
-AttrStack        ok=False  0.00   child names are not contiguous integers
-HiddenInForward  ok=False  0.00   no submodule fired; all inline in forward()
-```
+| model | module_tree | activation_shape |
+|---|---|---|
+| ToyTransformer | 0.95 | 0.80 |
+| OpaqueNames | 0.95 | 0.80 |
+| AttrStack | **False** | **0.80** |
+| AmbiguousShapes | False | False |
+| HiddenInForward | False | False |
 
-The two failures are correct results. `ToyTransformer` and `OpaqueNames` are
-structurally identical and differ only in identifier strings; scoring 0.95 on
-both is the evidence that `module_tree` reads structure, not names.
+`AttrStack` is the fallback chain working: Phase 1 refuses it (children named
+`block_a...block_d`, not `0...3`), Phase 2 recovers it by ignoring names
+entirely. `AmbiguousShapes` has two streams with identical shape, count and
+spacing - both methods correctly refuse rather than guess.
+
+`ToyTransformer` and `OpaqueNames` are structurally identical and differ only in
+identifier strings; scoring the same on both is the evidence that discovery
+reads structure, not names.
 
 `notes/LIMITATIONS.md` tracks known weak spots across all phases.

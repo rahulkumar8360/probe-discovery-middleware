@@ -39,6 +39,7 @@ class ToyTransformer(nn.Module):
 
     def __init__(self, n_layers=N_LAYERS, d=D):
         super().__init__()
+        self.d = d
         self.layers = nn.ModuleList([Block(d) for _ in range(n_layers)])
         self.final_norm = nn.LayerNorm(d)
 
@@ -47,8 +48,8 @@ class ToyTransformer(nn.Module):
             x = layer(x)
         return self.final_norm(x)
 
-    def example_inputs(self):
-        return (torch.randn(B, S, D),)
+    def example_inputs(self, batch=B, seq=S):
+        return (torch.randn(batch, seq, self.d),)
 
 
 # --- naming variable: same structure, meaningless identifiers ----------------
@@ -71,6 +72,7 @@ class OpaqueNames(nn.Module):
 
     def __init__(self, n_layers=N_LAYERS, d=D):
         super().__init__()
+        self.d = d
         self.z = nn.ModuleList([Thing(d) for _ in range(n_layers)])
         self.n = nn.LayerNorm(d)
 
@@ -79,8 +81,8 @@ class OpaqueNames(nn.Module):
             x = t(x)
         return self.n(x)
 
-    def example_inputs(self):
-        return (torch.randn(B, S, D),)
+    def example_inputs(self, batch=B, seq=S):
+        return (torch.randn(batch, seq, self.d),)
 
 
 # --- container variable: readable names, no ModuleList ----------------------
@@ -90,6 +92,7 @@ class AttrStack(nn.Module):
 
     def __init__(self, d=D):
         super().__init__()
+        self.d = d
         self.block_a = Block(d)
         self.block_b = Block(d)
         self.block_c = Block(d)
@@ -100,8 +103,8 @@ class AttrStack(nn.Module):
         x = self.block_d(self.block_c(self.block_b(self.block_a(x))))
         return self.final_norm(x)
 
-    def example_inputs(self):
-        return (torch.randn(B, S, D),)
+    def example_inputs(self, batch=B, seq=S):
+        return (torch.randn(batch, seq, self.d),)
 
 
 # --- nothing to hook ---------------------------------------------------------
@@ -111,6 +114,7 @@ class HiddenInForward(nn.Module):
 
     def __init__(self, n_layers=N_LAYERS, d=D):
         super().__init__()
+        self.d = d
         self.w_in = nn.ParameterList(
             [nn.Parameter(torch.randn(d, 4 * d) * 0.02) for _ in range(n_layers)]
         )
@@ -123,13 +127,51 @@ class HiddenInForward(nn.Module):
             x = x + torch.relu(x @ w1) @ w2
         return x
 
-    def example_inputs(self):
-        return (torch.randn(B, S, D),)
+    def example_inputs(self, batch=B, seq=S):
+        return (torch.randn(batch, seq, self.d),)
+
+
+# --- ambiguous shapes: a side branch with the SAME (B, S, D) shape ----------
+
+class Side(nn.Module):
+    """Produces a DIFFERENT tensor with the SAME shape as the residual stream."""
+
+    def __init__(self, d=D):
+        super().__init__()
+        self.lin = nn.Linear(d, d)
+
+    def forward(self, x):
+        return torch.tanh(self.lin(x))
+
+
+class AmbiguousShapes(nn.Module):
+    """Two parallel streams, same shape, same count, same spacing.
+
+    Shape alone CANNOT tell the residual stream from the side branch. The
+    correct Phase 2 answer is ok=False, not a coin flip.
+    """
+
+    def __init__(self, n_layers=N_LAYERS, d=D):
+        super().__init__()
+        self.d = d
+        self.layers = nn.ModuleList([Block(d) for _ in range(n_layers)])
+        self.side = nn.ModuleList([Side(d) for _ in range(n_layers)])
+
+    def forward(self, x):
+        aux = x
+        for blk, sd in zip(self.layers, self.side):
+            x = blk(x)
+            aux = sd(aux)
+        return x + aux
+
+    def example_inputs(self, batch=B, seq=S):
+        return (torch.randn(batch, seq, self.d),)
 
 
 ZOO = {
     "ToyTransformer": ToyTransformer,
     "OpaqueNames": OpaqueNames,
     "AttrStack": AttrStack,
+    "AmbiguousShapes": AmbiguousShapes,
     "HiddenInForward": HiddenInForward,
 }

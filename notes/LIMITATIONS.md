@@ -56,3 +56,23 @@ Nothing in the zoo tests this. Rank order is (size, depth, n_params).
 The spec says "start at group_size/expected" without defining `expected`.
 Implemented as an optional `expected_layers=` caller hint, defaulting to the
 found size (ratio 1.0). With no hint the term contributes nothing.
+
+## L8 - the nesting rule is Phase 2's single load-bearing assumption
+
+`activation.py` drops any candidate partition entirely nested inside another,
+so `Block` beats `layers.0.fc2`. Measured: with the rule disabled, `fc2` ties
+`Block` at 0.9 and sorts first, i.e. Phase 2 probes the MLP output instead of
+the residual stream. The rule assumes the residual stream is readable at the
+outermost module of the repeating unit. See notes/PHASE2_NOTES.md FP1.
+
+## L9 - Phase 2 borrows the repeated-module count from the module tree
+
+The count-match term (+0.25) uses `_groups()` from Phase 1. On a model where the
+module tree finds no repeated structure, that term silently contributes 0 and
+the decision margin narrows. Phase 2 is supposed to be the fallback for exactly
+those models. Untested - no zoo model exercises it.
+
+## L10 - attention rejection only catches square (B,H,S,S)
+
+Cross-attention or KV-cached attention where the two trailing dims differ is not
+rejected as an attention-score tensor.
