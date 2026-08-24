@@ -31,11 +31,10 @@ succeeds is not a capture that is correct; a tier that reproduces only the
 traced input is rejected and we fall through. Which tier won is recorded in
 `warnings[0]` and every probe point's `meta["captured_by"]`.
 
-**Measured, and worth knowing: the fallback tier never fires.** Across all eight
-zoo models, `torch.export` succeeded on every model `symbolic_trace` could
-handle, plus one it could not (`ShapeBranch`). No model in the zoo is capturable
-by `symbolic_trace` but not by `export`. The tier is implemented per spec and
-tested for ordering, but it has never actually been *used* — see L-P3.4.
+**Measured: tiers 2 and 3 never fire.** `export(strict=True)` captures every zoo
+model that is capturable at all. No model is capturable by `strict=False` or
+`symbolic_trace` but not by `strict=True`. Both lower tiers are implemented and
+ordering-tested, but never actually used — see L-P3.4.
 
 ## The bridge back to a hook
 
@@ -123,12 +122,21 @@ here since the method fails anyway, but see L-P3.3.
   (3 of 4). On a model where identification otherwise succeeds this would silently
   drop layer 0. Not currently triggered by any passing model; needs a targeted
   test before this is trusted on real checkpoints.
-- **L-P3.4 — the `symbolic_trace` fallback tier is never exercised.** Implemented
-  and ordering-tested, but no zoo model reaches it. Effectively untested code.
+- **L-P3.4 — tiers 2 and 3 are never exercised, and the equivalence gate never
+  fires.** `export(strict=True)` captures everything capturable, so `strict=False`
+  and `symbolic_trace` are implemented and ordering-tested but never used. Every
+  tier that captures also passes equivalence, so the gate has never rejected
+  anything *in this phase*. It matters in Phase 4, where `make_fx` is measured to
+  produce confidently-wrong graphs.
 - **L-P3.5 — `_residual_adds` matches on `"add" in str(target)`.** That also
   matches `addmm`, `add_`, `baddbmm`. Currently harmless because the shape and
   arity checks filter them, but it is string matching, not op identity.
-- **L-P3.6 — DataDependentBranch and CustomPyOp are trivially handled by Phases
-  1 and 2** (0.95 and 0.80). They only defeat Phase 3. In the real fallback chain
-  they never reach it. They exist to test *this* phase's failure path, not to
-  represent models the middleware cannot handle.
+- **L-P3.6 — `DataDependentBranch` is handled trivially by Phases 1 and 2**
+  (0.95 and 0.80), so in the real fallback chain it never reaches Phase 3. It
+  exists to test *this* phase's failure path, not to represent a model the
+  middleware cannot handle. (`CustomPyOp` was in this category until patch 3.1;
+  it now succeeds here at 0.70.)
+- **L-P3.7 — the only genuinely unhandled zoo model is `HiddenInForward`.** All
+  three methods fail it, and correctly: its arithmetic is inline in `forward()`
+  so no module exists to hook. Solving it requires probing graph nodes rather
+  than modules — Phase 4.
