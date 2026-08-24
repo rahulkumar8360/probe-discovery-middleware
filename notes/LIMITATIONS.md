@@ -137,3 +137,24 @@ claimed order. But measured on AmbiguousShapes, the real stream and the side
 branch produce IDENTICAL triangles - both are sequential chains. Perturbation
 cannot say which chain is the residual stream. Do not sell it as the final
 verifier.
+
+## L19 - random inputs are not a test of input-dependence (Phase 4)
+
+The dispatch stability check compared op positions on a random second input. A
+model branching on x.sum() > 0 agrees with the original about half the time, so
+the result was random. Fixed by always including -x as an alternate, which flips
+any sign branch deterministically. Applies to any input-sensitivity check here,
+including equivalence level 2.
+
+## L20 - graph probes do not run on your model (Phase 4)
+
+The make_fx tier probes a rewritten GraphModule; the original nn.Module is never
+hooked. Anything depending on the original object - its own hooks, accelerate's
+device_map hooks, module identity - will not see these probes. This is the
+architectural cost of supporting module-less models.
+
+## L21 - make_fx graphs are shape-specialised (Phase 4)
+
+shape_general is False for every capture. Probes are valid only at the traced
+shape; a different batch or sequence length requires re-capture. Phase 6 must
+include the shape in the cache fingerprint.

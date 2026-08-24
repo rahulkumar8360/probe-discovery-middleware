@@ -226,6 +226,34 @@ class CustomPyOp(nn.Module):
         return (torch.randn(batch, seq, self.d),)
 
 
+class OpaqueDynamic(nn.Module):
+    """The worst case: inline math AND data-dependent control flow.
+
+    No submodules to hook, and no capture tier can trace it. Only a runtime
+    observer (TorchDispatchMode) can see anything at all.
+    """
+
+    def __init__(self, n_layers=N_LAYERS, d=D):
+        super().__init__()
+        self.d = d
+        self.w_in = nn.ParameterList(
+            [nn.Parameter(torch.randn(d, 4 * d) * 0.02) for _ in range(n_layers)]
+        )
+        self.w_out = nn.ParameterList(
+            [nn.Parameter(torch.randn(4 * d, d) * 0.02) for _ in range(n_layers)]
+        )
+
+    def forward(self, x):
+        if x.sum() > 0:
+            x = x * 1.0
+        for w1, w2 in zip(self.w_in, self.w_out):
+            x = x + torch.relu(x @ w1) @ w2
+        return x
+
+    def example_inputs(self, batch=B, seq=S):
+        return (torch.randn(batch, seq, self.d),)
+
+
 ZOO = {
     "ToyTransformer": ToyTransformer,
     "OpaqueNames": OpaqueNames,
@@ -235,4 +263,5 @@ ZOO = {
     "ShapeBranch": ShapeBranch,
     "DataDependentBranch": DataDependentBranch,
     "CustomPyOp": CustomPyOp,
+    "OpaqueDynamic": OpaqueDynamic,
 }

@@ -14,7 +14,8 @@ ceiling so the chain is monotone and a single threshold is meaningful:
 | `module_tree` | 0.95 | done (Phase 1) |
 | `activation_shape` | 0.80 | done (Phase 2) |
 | `fx` | 0.70 | done (Phase 3) |
-| `autograd` | 0.40 | Phase 4 |
+| `graph_probe` | 0.60 | done (Phase 4) |
+| `autograd` | 0.40 | superseded by `graph_probe` |
 
 Pass mark is `CONFIDENCE_THRESHOLD = 0.5`. Autograd's ceiling sits below it by
 design: it can report an observation, never authorise attaching a probe.
@@ -31,10 +32,11 @@ Both must be run from the repo root.
 ## Layout
 
 ```
-probe_discovery/  contract.py  module_tree.py  activation.py  graph_fx.py
-                  test_models.py
-tests/            test_phase0.py  test_phase1.py  test_phase2.py  test_phase3.py
-notes/            LIMITATIONS.md  PHASE1_NOTES.md  PHASE2_NOTES.md  PHASE3_NOTES.md
+probe_discovery/  contract.py  equivalence.py  module_tree.py  activation.py
+                  graph_fx.py  graph_probe.py  test_models.py
+tests/            test_phase0.py .. test_phase4.py  test_equivalence.py
+notes/            LIMITATIONS.md  PHASE1_NOTES.md .. PHASE4_NOTES.md
+                  EQUIVALENCE_NOTES.md
 ```
 
 ## Current result

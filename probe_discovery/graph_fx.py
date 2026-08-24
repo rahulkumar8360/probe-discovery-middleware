@@ -93,13 +93,25 @@ def _residual_adds(nodes):
     return out
 
 
+def _window_key(node):
+    """Identity of a node for pattern matching.
+
+    Only call_function/call_method targets are meaningful. get_attr targets are
+    per-layer parameter names (_param_constant5, _param_constant11, ...), so
+    hashing them makes every window unique and no pattern ever repeats.
+    """
+    if node.op in ("call_function", "call_method"):
+        return str(node.target)
+    return node.op
+
+
 def _repeated(compute, adds):
     """Largest group of adds sharing a window hash. Returns (group, regular)."""
     pos = {n: i for i, n in enumerate(compute)}
     groups = {}
     for n in adds:
         i = pos[n]
-        key = tuple(str(c.target) for c in compute[max(0, i - WINDOW):i + 1])
+        key = tuple(_window_key(c) for c in compute[max(0, i - WINDOW):i + 1])
         groups.setdefault(key, []).append(n)
     best = max(groups.values(), key=len)
     idx = sorted(pos[n] for n in best)

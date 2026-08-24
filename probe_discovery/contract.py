@@ -13,7 +13,8 @@ MAX_CONFIDENCE = {
     "module_tree": 0.95,
     "activation_shape": 0.80,
     "fx": 0.70,
-    "autograd": 0.40,
+    "graph_probe": 0.60,     # module-less models: probes live in the graph
+    "autograd": 0.40,        # observation only - can never clear the threshold
 }
 
 # Below this, ok must be False. Note autograd's ceiling (0.40) sits under it:

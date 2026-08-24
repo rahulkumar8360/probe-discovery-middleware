@@ -15,8 +15,9 @@ PTS = [ProbePoint("layers.0", "module", "Block", 0, {"D": 32})]
 
 
 def test_contract():
-    assert set(MAX_CONFIDENCE) == {"module_tree", "activation_shape", "fx", "autograd"}
-    order = ["module_tree", "activation_shape", "fx", "autograd"]
+    assert set(MAX_CONFIDENCE) == {"module_tree", "activation_shape", "fx",
+                                   "graph_probe", "autograd"}
+    order = ["module_tree", "activation_shape", "fx", "graph_probe", "autograd"]
     vals = [MAX_CONFIDENCE[m] for m in order]
     assert vals == sorted(vals, reverse=True), vals
     assert MAX_CONFIDENCE["autograd"] < CONFIDENCE_THRESHOLD
@@ -107,8 +108,9 @@ def test_container_variable_isolated():
 
 def test_all_stacks_are_4_layers():
     for name, cls in ZOO.items():
-        if name == "HiddenInForward":
-            assert len(cls().w_in) == 4
+        m = cls()
+        if hasattr(m, "w_in"):            # module-less models: count weights
+            assert len(m.w_in) == 4, name
             continue
         blocks = [t for _, t in _tree(cls()) if t in ("Block", "Thing")]
         assert len(blocks) == 4, (name, len(blocks))
