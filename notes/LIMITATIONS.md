@@ -121,3 +121,19 @@ Level 2 uses three randn*3 resamples; jvp/vjp use one random direction; vjp uses
 .sum() as the loss. A capture wrong only on a narrow input region, or in a
 direction orthogonal to the probe, would pass. Tolerance is fixed at
 rtol=1e-4/atol=1e-5 and is wrong for fp16/bf16 (Phase 7 G4).
+
+## L17 - torch.export defaults to strict=False, the weaker mode  [FIXED, patch 3.1]
+
+Measured: inspect shows strict defaults to False. CustomPyOp fails on the
+default and captures cleanly with strict=True. Phase 3 originally called only
+the default and wrongly reported the model as uncapturable. Now all three tiers
+are tried, strongest first, each gated by equivalence.check.
+
+## L18 - perturbation validates ORDER, not IDENTITY
+
+Writing at probe point i and observing which other points change gives a clean
+triangular causality pattern, proving the points are causally chained in the
+claimed order. But measured on AmbiguousShapes, the real stream and the side
+branch produce IDENTICAL triangles - both are sequential chains. Perturbation
+cannot say which chain is the residual stream. Do not sell it as the final
+verifier.

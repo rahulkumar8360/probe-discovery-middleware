@@ -18,9 +18,9 @@ EXPECTED = {                          # name -> (ok, n_points)
     "AttrStack": (True, 4),
     "AmbiguousShapes": (True, 4),     # Phase 2 refused this one
     "ShapeBranch": (True, 4),         # symbolic_trace fails, export saves it
+    "CustomPyOp": (True, 4),          # only strict=True captures this one
     "HiddenInForward": (False, 0),    # captures fine, cannot be attributed
     "DataDependentBranch": (False, 0),
-    "CustomPyOp": (False, 0),
 }
 
 
@@ -71,21 +71,42 @@ def test_resolves_what_activation_shape_refused():
     print(f"  activation_shape=False -> fx=True, picked {names} not side.*")
 
 
-def test_both_tiers_fail_is_reported():
-    for name in ("DataDependentBranch", "CustomPyOp"):
-        m, r = run(name)
-        assert r.ok is False and r.probe_points == []
-        assert "both tiers" in r.reason
-        assert "torch.export.export" in r.reason
-        assert "torch.fx.symbolic_trace" in r.reason
-        print(f"  {name}: {r.reason[:110]}")
+def test_all_tiers_failing_is_reported():
+    m, r = run("DataDependentBranch")
+    assert r.ok is False and r.probe_points == []
+    assert "no capture tier produced a verified graph" in r.reason
+    for tier in ("strict=True", "strict=False", "symbolic_trace"):
+        assert tier in r.reason, tier
+    assert len(r.warnings) == 3               # one rejection per tier
+    print(f"  DataDependentBranch: {r.reason[:130]}")
+
+
+def test_strict_true_is_tried_and_matters():
+    """torch.export defaults to strict=False, the WEAKER mode for these models."""
+    import inspect
+
+    assert inspect.signature(torch.export.export).parameters["strict"].default is False
+
+    m = ZOO["CustomPyOp"]().eval()
+    args = m.example_inputs()
+    try:                                       # the default fails outright
+        torch.export.export(m, args)
+        raise AssertionError("expected default (strict=False) to fail on CustomPyOp")
+    except RuntimeError:
+        pass
+    how, graph, errors = _capture(m, args)     # strict=True captures it
+    assert how == "torch.export.export(strict=True)", how
+    assert errors == []
+    r = discover(m, args)
+    assert r.ok and len(r.probe_points) == 4
+    print("  CustomPyOp: default strict=False fails, strict=True captures -> 4 points")
 
 
 def test_export_is_tried_before_symbolic_trace():
     """ShapeBranch traces under export but not symbolic_trace - order matters."""
     m = ZOO["ShapeBranch"]().eval()
     how, graph, errors = _capture(m, m.example_inputs())
-    assert how == "torch.export.export" and errors == []
+    assert how == "torch.export.export(strict=True)" and errors == []
     try:
         torch.fx.symbolic_trace(m)
         raise AssertionError("expected symbolic_trace to fail on ShapeBranch")
@@ -107,8 +128,10 @@ def test_agrees_with_module_tree_where_both_succeed():
 
 def test_records_which_tier_captured():
     m, r = run("ToyTransformer")
-    assert r.warnings[0] == "captured via torch.export.export"
-    assert all(p.meta["captured_by"] == "torch.export.export" for p in r.probe_points)
+    assert r.warnings[0] == ("captured via torch.export.export(strict=True) "
+                             "(equivalence level 2 verified)")
+    assert all(p.meta["captured_by"] == "torch.export.export(strict=True)"
+               for p in r.probe_points)
     assert all("add" in p.meta["node_target"] for p in r.probe_points)
     print(f"  provenance recorded: {r.probe_points[0].meta['node_target']}")
 
@@ -147,7 +170,8 @@ if __name__ == "__main__":
     test_capture_and_identification_reported_separately()
     test_no_invented_mapping()
     test_resolves_what_activation_shape_refused()
-    test_both_tiers_fail_is_reported()
+    test_all_tiers_failing_is_reported()
+    test_strict_true_is_tried_and_matters()
     test_export_is_tried_before_symbolic_trace()
     test_agrees_with_module_tree_where_both_succeed()
     test_records_which_tier_captured()

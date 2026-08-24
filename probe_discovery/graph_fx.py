@@ -1,8 +1,9 @@
 """Phase 3: discovery from the computation graph.
 
-Capture with torch.export.export, falling back to torch.fx.symbolic_trace, then
-locate the repeated residual-add pattern and map those nodes back to hookable
-modules via node.meta["nn_module_stack"].
+Capture in three tiers - export(strict=True), export(strict=False),
+symbolic_trace - each one VERIFIED against the model by equivalence.check before
+it is accepted. Then locate the repeated residual-add pattern and map those
+nodes back to hookable modules via node.meta["nn_module_stack"].
 
 Graph capture succeeding is NOT layer identification succeeding. The two are
 reported separately: capture always lands in warnings, identification in reason.
@@ -11,6 +12,8 @@ reported separately: capture always lands in warnings, identification in reason.
 import torch
 
 from .contract import MAX_CONFIDENCE, ProbePoint, finalize
+from .equivalence import check as equiv_check
+from .equivalence import diff as equiv_diff
 from .module_tree import assert_no_hooks, capture_shapes
 
 METHOD = "fx"
@@ -18,20 +21,48 @@ CEILING = MAX_CONFIDENCE[METHOD]
 WINDOW = 4          # ops before each add included in the pattern hash
 
 
-def _capture(model, example_inputs):
-    """Two-tier capture. Returns (how, graph, errors)."""
-    tiers = [
-        ("torch.export.export",
-         lambda: torch.export.export(model, example_inputs).graph_module.graph),
-        ("torch.fx.symbolic_trace",
-         lambda: torch.fx.symbolic_trace(model).graph),
+def _tiers(model, example_inputs):
+    """Capture tiers, strongest first. Each yields (graph, runnable_module).
+
+    torch.export defaults to strict=False, which is the WEAKER mode: it fails on
+    models strict=True captures cleanly. Both are tried, strict first.
+    """
+    def exported(strict):
+        ep = torch.export.export(model, example_inputs, strict=strict)
+        return ep.graph_module.graph, ep.module()
+
+    def traced():
+        gm = torch.fx.symbolic_trace(model)
+        return gm.graph, gm
+
+    return [
+        ("torch.export.export(strict=True)", lambda: exported(True)),
+        ("torch.export.export(strict=False)", lambda: exported(False)),
+        ("torch.fx.symbolic_trace", traced),
     ]
+
+
+def _capture(model, example_inputs):
+    """Capture, gated by equivalence. Returns (how, graph, errors).
+
+    A capture that "succeeds" is not a capture that is correct - so every tier
+    is verified against the model before it is accepted. Activation equivalence
+    (level 2) is mandatory; a tier that only reproduces the traced input is
+    rejected and we fall through.
+    """
     errors = []
-    for how, fn in tiers:
+    for how, fn in _tiers(model, example_inputs):
         try:
-            return how, fn(), errors
+            graph, runnable = fn()
         except Exception as e:
             errors.append(f"{how}: {type(e).__name__}")
+            continue
+        eq = equiv_check(model, runnable, example_inputs, deep=False)
+        if not eq.ok:
+            errors.append(f"{how}: captured but failed equivalence at "
+                          f"{eq.failed} ({eq.detail})")
+            continue
+        return how, graph, errors
     return None, None, errors
 
 
@@ -81,9 +112,12 @@ def discover(model, example_inputs, expected_layers=None):
     how, graph, errors = _capture(model, example_inputs)
     if graph is None:
         return finalize(METHOD, [], 0.0,
-                        "graph capture failed on both tiers - " + "; ".join(errors))
+                        f"no capture tier produced a verified graph ({len(errors)} "
+                        "tried); " + "; ".join(errors),
+                        [f"tier rejected: {e}" for e in errors])
 
-    warnings = [f"captured via {how}"] + [f"tier failed: {e}" for e in errors]
+    warnings = [f"captured via {how} (equivalence level 2 verified)"]
+    warnings += [f"tier rejected: {e}" for e in errors]
     nodes = list(graph.nodes)
     kinds = {}
     for n in nodes:
@@ -129,8 +163,10 @@ def discover(model, example_inputs, expected_layers=None):
         return finalize(METHOD, [], 0.0,
                         f"{captured}, but {len(paths) - len(seen)} resolved modules "
                         "did not fire during a forward pass", warnings)
-    if not torch.allclose(baseline, probed):
-        return finalize(METHOD, [], 0.0, "attaching hooks changed the model output",
+    d = equiv_diff(baseline, probed)
+    if d > 1e-5:
+        return finalize(METHOD, [], 0.0,
+                        f"attaching hooks changed the model output (max {d:.3g})",
                         warnings)
 
     if not regular:

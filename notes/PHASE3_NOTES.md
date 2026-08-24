@@ -8,15 +8,28 @@ map those nodes back to hookable modules via `node.meta["nn_module_stack"]`.
 This is the first method that looks at what the model *computes* rather than how
 it is *organised*, which is why it separates cases the first two cannot.
 
-## Capture: two tiers
+## Capture: three tiers, each verified (updated by patch 3.1)
 
 | tier | when it wins |
 |---|---|
-| `torch.export.export` | preferred; handles Python branches on `x.shape` |
+| `torch.export.export(strict=True)` | strongest; the only tier that captures `CustomPyOp` |
+| `torch.export.export(strict=False)` | the library default, and the *weaker* mode |
 | `torch.fx.symbolic_trace` | fallback |
 
-Which tier succeeded is recorded in `warnings[0]` and in every probe point's
-`meta["captured_by"]`.
+**`torch.export.export` defaults to `strict=False`.** Verified:
+
+```
+inspect.signature(torch.export.export).parameters["strict"].default is False
+```
+
+The original Phase 3 only ever called the default, and so reported `CustomPyOp`
+as uncapturable. It is not - `strict=True` captures it cleanly and it now yields
+4 probe points. That was a bug in this phase, not a limit of the tool.
+
+**Every tier is gated by `equivalence.check(..., deep=False)`.** A capture that
+succeeds is not a capture that is correct; a tier that reproduces only the
+traced input is rejected and we fall through. Which tier won is recorded in
+`warnings[0]` and every probe point's `meta["captured_by"]`.
 
 **Measured, and worth knowing: the fallback tier never fires.** Across all eight
 zoo models, `torch.export` succeeded on every model `symbolic_trace` could
@@ -61,8 +74,8 @@ four in-block adds, so it lands in a different hash group.
 | **AmbiguousShapes** | False | **False** | **0.70** | **fx separates it** |
 | **ShapeBranch** | 0.95 | 0.80 | **0.70** | symbolic_trace would fail |
 | HiddenInForward | False | False | **False** | captured, not attributable |
-| DataDependentBranch | 0.95 | 0.80 | **False** | both tiers fail |
-| CustomPyOp | 0.95 | 0.80 | **False** | both tiers fail |
+| **CustomPyOp** | 0.95 | 0.80 | **0.70** | **needs strict=True** |
+| DataDependentBranch | 0.95 | 0.80 | **False** | all three tiers fail |
 
 ### AmbiguousShapes is the headline
 
