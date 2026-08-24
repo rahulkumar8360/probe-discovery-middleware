@@ -3,11 +3,15 @@
     python demo.py
 """
 
+import warnings
+
 from probe_discovery.activation import discover as activation_shape
+from probe_discovery.graph_fx import discover as fx
 from probe_discovery.module_tree import discover as module_tree
 from probe_discovery.test_models import ZOO
 
-METHODS = (module_tree, activation_shape)
+warnings.filterwarnings("ignore")
+METHODS = (module_tree, activation_shape, fx)
 
 for name, cls in ZOO.items():
     print(f"\n{'=' * 70}\n{name}")

@@ -1,0 +1,151 @@
+"""Phase 3: discovery from the computation graph.
+
+Capture with torch.export.export, falling back to torch.fx.symbolic_trace, then
+locate the repeated residual-add pattern and map those nodes back to hookable
+modules via node.meta["nn_module_stack"].
+
+Graph capture succeeding is NOT layer identification succeeding. The two are
+reported separately: capture always lands in warnings, identification in reason.
+"""
+
+import torch
+
+from .contract import MAX_CONFIDENCE, ProbePoint, finalize
+from .module_tree import assert_no_hooks, capture_shapes
+
+METHOD = "fx"
+CEILING = MAX_CONFIDENCE[METHOD]
+WINDOW = 4          # ops before each add included in the pattern hash
+
+
+def _capture(model, example_inputs):
+    """Two-tier capture. Returns (how, graph, errors)."""
+    tiers = [
+        ("torch.export.export",
+         lambda: torch.export.export(model, example_inputs).graph_module.graph),
+        ("torch.fx.symbolic_trace",
+         lambda: torch.fx.symbolic_trace(model).graph),
+    ]
+    errors = []
+    for how, fn in tiers:
+        try:
+            return how, fn(), errors
+        except Exception as e:
+            errors.append(f"{how}: {type(e).__name__}")
+    return None, None, errors
+
+
+def _shape(node):
+    val = node.meta.get("val")
+    return tuple(val.shape) if hasattr(val, "shape") else None
+
+
+def _module_path(node):
+    """Last entry of nn_module_stack: the innermost owning module."""
+    stack = node.meta.get("nn_module_stack")
+    return list(stack.values())[-1][0] if stack else None
+
+
+def _residual_adds(nodes):
+    """add nodes whose BOTH inputs are non-constant tensors of the same shape."""
+    out = []
+    for n in nodes:
+        if n.op not in ("call_function", "call_method") or "add" not in str(n.target):
+            continue
+        args = [a for a in n.args if isinstance(a, torch.fx.Node)]
+        if len(args) != 2:
+            continue                      # one side is a constant
+        shapes = [_shape(a) for a in args]
+        if shapes[0] is None or shapes[0] != shapes[1]:
+            continue
+        out.append(n)
+    return out
+
+
+def _repeated(compute, adds):
+    """Largest group of adds sharing a window hash. Returns (group, regular)."""
+    pos = {n: i for i, n in enumerate(compute)}
+    groups = {}
+    for n in adds:
+        i = pos[n]
+        key = tuple(str(c.target) for c in compute[max(0, i - WINDOW):i + 1])
+        groups.setdefault(key, []).append(n)
+    best = max(groups.values(), key=len)
+    idx = sorted(pos[n] for n in best)
+    gaps = {b - a for a, b in zip(idx, idx[1:])}
+    return best, len(gaps) <= 1
+
+
+def discover(model, example_inputs, expected_layers=None):
+    model.eval()
+    how, graph, errors = _capture(model, example_inputs)
+    if graph is None:
+        return finalize(METHOD, [], 0.0,
+                        "graph capture failed on both tiers - " + "; ".join(errors))
+
+    warnings = [f"captured via {how}"] + [f"tier failed: {e}" for e in errors]
+    nodes = list(graph.nodes)
+    kinds = {}
+    for n in nodes:
+        kinds[n.op] = kinds.get(n.op, 0) + 1
+    compute = [n for n in nodes if n.op not in ("placeholder", "output")]
+    captured = f"captured {len(nodes)} nodes {kinds}"
+
+    adds = _residual_adds(compute)
+    if len(adds) < 2:
+        return finalize(METHOD, [], 0.0,
+                        f"{captured}, but found {len(adds)} residual adds "
+                        "(two same-shape tensor inputs); no layer pattern",
+                        warnings)
+
+    group, regular = _repeated(compute, adds)
+    if len(group) < 2:
+        return finalize(METHOD, [], 0.0,
+                        f"{captured}, {len(adds)} residual adds, but no op-window "
+                        "pattern repeats; layers not identified", warnings)
+
+    paths = [_module_path(n) for n in group]
+    if any(not p for p in paths):
+        n_bad = sum(1 for p in paths if not p)
+        return finalize(METHOD, [], 0.0,
+                        f"{captured}, {len(group)} repeated residual adds found, but "
+                        f"{n_bad} have no nn_module_stack entry - the adds are not "
+                        "owned by any submodule, so they cannot be hooked",
+                        warnings)
+
+    owned = dict(model.named_modules())
+    unresolved = [p for p in paths if p not in owned]
+    if unresolved:
+        return finalize(METHOD, [], 0.0,
+                        f"{captured}, but nn_module_stack paths do not resolve to "
+                        f"live modules: {unresolved[:3]}", warnings)
+
+    # verify the paths are hookable and inert
+    baseline, records = capture_shapes(model, example_inputs)
+    probed, seen = capture_shapes(model, example_inputs,
+                                  [(p, owned[p]) for p in paths])
+    assert_no_hooks(model)
+    if len(seen) != len(paths):
+        return finalize(METHOD, [], 0.0,
+                        f"{captured}, but {len(paths) - len(seen)} resolved modules "
+                        "did not fire during a forward pass", warnings)
+    if not torch.allclose(baseline, probed):
+        return finalize(METHOD, [], 0.0, "attaching hooks changed the model output",
+                        warnings)
+
+    if not regular:
+        warnings.append("residual adds are not at a regular stride")
+    if expected_layers and len(paths) != expected_layers:
+        warnings.append(f"found {len(paths)}, caller expected {expected_layers}")
+
+    shape = _shape(group[0])
+    points = [
+        ProbePoint(name=p, kind="module", type_name=type(owned[p]).__name__, index=i,
+                   meta={"output_shape": shape, "D": shape[-1] if shape else None,
+                         "node_target": str(group[i].target), "captured_by": how})
+        for i, p in enumerate(paths)
+    ]
+    return finalize(METHOD, points, CEILING - 0.05 * (len(warnings) - 1),
+                    f"{captured}; {len(group)} repeated residual adds at "
+                    f"{'regular' if regular else 'irregular'} stride, each owned by a "
+                    f"module via nn_module_stack, shape {shape}", warnings)

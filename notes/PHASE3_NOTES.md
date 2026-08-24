@@ -1,0 +1,121 @@
+# Phase 3 — FX / Export Graph Discovery
+
+## What it does
+
+Capture the computation graph, find the repeated **residual-add** pattern, and
+map those nodes back to hookable modules via `node.meta["nn_module_stack"]`.
+
+This is the first method that looks at what the model *computes* rather than how
+it is *organised*, which is why it separates cases the first two cannot.
+
+## Capture: two tiers
+
+| tier | when it wins |
+|---|---|
+| `torch.export.export` | preferred; handles Python branches on `x.shape` |
+| `torch.fx.symbolic_trace` | fallback |
+
+Which tier succeeded is recorded in `warnings[0]` and in every probe point's
+`meta["captured_by"]`.
+
+**Measured, and worth knowing: the fallback tier never fires.** Across all eight
+zoo models, `torch.export` succeeded on every model `symbolic_trace` could
+handle, plus one it could not (`ShapeBranch`). No model in the zoo is capturable
+by `symbolic_trace` but not by `export`. The tier is implemented per spec and
+tested for ordering, but it has never actually been *used* — see L-P3.4.
+
+## The bridge back to a hook
+
+`torch.export` decomposes everything to aten ops, so there are **no
+`call_module` nodes at all** — the graph is 21 `call_function` nodes and 27
+placeholders. The only link from a graph node to something hookable is
+`nn_module_stack`:
+
+```
+aten.add.Tensor   (2,7,32)   ->  nn_module_stack  ->  layers.0
+```
+
+The last entry of that stack is the innermost owning module. If it is absent or
+empty, **the method refuses** rather than guessing an owner. That is the whole
+of `HiddenInForward`'s failure and it is the correct outcome.
+
+## Residual add detection
+
+An `add` node counts only if **both** inputs are non-constant tensor nodes of
+the **same shape**. That excludes bias adds (one side constant) and broadcast
+adds. Then a window of the `WINDOW=4` preceding op targets plus the add itself
+is hashed; the largest group of adds sharing a hash is the layer pattern, and
+its stride regularity is checked.
+
+The window hash is what excludes `AmbiguousShapes`' final `x + aux` add — it is
+a genuine two-tensor same-shape add, but its surrounding ops differ from the
+four in-block adds, so it lands in a different hash group.
+
+## Result on the zoo
+
+| model | module_tree | activation | **fx** | note |
+|---|---|---|---|---|
+| ToyTransformer | 0.95 | 0.80 | 0.70 | all three agree on names |
+| OpaqueNames | 0.95 | 0.80 | 0.70 | |
+| AttrStack | False | 0.80 | 0.70 | |
+| **AmbiguousShapes** | False | **False** | **0.70** | **fx separates it** |
+| **ShapeBranch** | 0.95 | 0.80 | **0.70** | symbolic_trace would fail |
+| HiddenInForward | False | False | **False** | captured, not attributable |
+| DataDependentBranch | 0.95 | 0.80 | **False** | both tiers fail |
+| CustomPyOp | 0.95 | 0.80 | **False** | both tiers fail |
+
+### AmbiguousShapes is the headline
+
+Phase 2 refused it: `Block` and `Side` scored **exactly equal** on every
+shape-based signal. Phase 3 resolves it, because only the real residual stream
+contains a **residual add** — `Side` is `tanh(linear(x))`, no add. Shape cannot
+see this; the graph can.
+
+```
+picked ['layers.0','layers.1','layers.2','layers.3'], not side.*
+```
+
+This is the concrete argument for having four levels rather than two.
+
+### Capture succeeded ≠ layers identified
+
+The spec demands these be reported separately. `HiddenInForward`:
+
+```
+captured 26 nodes {'placeholder': 9, 'call_function': 16, 'output': 1},
+3 repeated residual adds found, but 3 have no nn_module_stack entry -
+the adds are not owned by any submodule, so they cannot be hooked
+```
+
+Capture worked perfectly. The residual adds were even *found*. There is simply
+no module to hang a hook on, because the arithmetic is inline in `forward()`.
+`warnings` carries the capture success; `reason` carries the identification
+failure. Asserted by `test_capture_and_identification_reported_separately`.
+
+Note it reports **3** repeated adds, not 4: the first add's preceding-op window
+differs (nothing precedes it), so it falls into a different hash group. Harmless
+here since the method fails anyway, but see L-P3.3.
+
+## Limitations
+
+- **L-P3.1 — `nn_module_stack` is the only bridge, and it is optional metadata.**
+  Nothing guarantees it is populated. When absent we refuse; the spec explicitly
+  forbids inventing a mapping, and we don't.
+- **L-P3.2 — the probe point is the module that *owns* the add, not the add.**
+  Hooking `layers.0` reads `layers.0`'s output, which happens to equal the
+  residual add's output because `Block.forward` returns it. A block that did
+  anything after the add would make these two different tensors, silently.
+- **L-P3.3 — the first add in a stack can fall out of its own pattern group**,
+  because it has fewer preceding ops to hash. Visible on `HiddenInForward`
+  (3 of 4). On a model where identification otherwise succeeds this would silently
+  drop layer 0. Not currently triggered by any passing model; needs a targeted
+  test before this is trusted on real checkpoints.
+- **L-P3.4 — the `symbolic_trace` fallback tier is never exercised.** Implemented
+  and ordering-tested, but no zoo model reaches it. Effectively untested code.
+- **L-P3.5 — `_residual_adds` matches on `"add" in str(target)`.** That also
+  matches `addmm`, `add_`, `baddbmm`. Currently harmless because the shape and
+  arity checks filter them, but it is string matching, not op identity.
+- **L-P3.6 — DataDependentBranch and CustomPyOp are trivially handled by Phases
+  1 and 2** (0.95 and 0.80). They only defeat Phase 3. In the real fallback chain
+  they never reach it. They exist to test *this* phase's failure path, not to
+  represent models the middleware cannot handle.

@@ -168,10 +168,71 @@ class AmbiguousShapes(nn.Module):
         return (torch.randn(batch, seq, self.d),)
 
 
+# --- graph-capture failure modes (Phase 3) ----------------------------------
+
+class ShapeBranch(nn.Module):
+    """Python branch on x.shape: export handles it, symbolic_trace cannot."""
+
+    def __init__(self, n_layers=N_LAYERS, d=D):
+        super().__init__()
+        self.d = d
+        self.layers = nn.ModuleList([Block(d) for _ in range(n_layers)])
+
+    def forward(self, x):
+        if x.shape[1] > 4:
+            x = x * 1.0
+        for b in self.layers:
+            x = b(x)
+        return x
+
+    def example_inputs(self, batch=B, seq=S):
+        return (torch.randn(batch, seq, self.d),)
+
+
+class DataDependentBranch(nn.Module):
+    """Branch on tensor VALUES. Untraceable by both tiers - a real graph break."""
+
+    def __init__(self, n_layers=N_LAYERS, d=D):
+        super().__init__()
+        self.d = d
+        self.layers = nn.ModuleList([Block(d) for _ in range(n_layers)])
+
+    def forward(self, x):
+        if x.sum() > 0:
+            x = x * 2
+        for b in self.layers:
+            x = b(x)
+        return x
+
+    def example_inputs(self, batch=B, seq=S):
+        return (torch.randn(batch, seq, self.d),)
+
+
+class CustomPyOp(nn.Module):
+    """A non-torch (numpy) op in forward. Neither tier can trace through it."""
+
+    def __init__(self, n_layers=N_LAYERS, d=D):
+        super().__init__()
+        self.d = d
+        self.layers = nn.ModuleList([Block(d) for _ in range(n_layers)])
+
+    def forward(self, x):
+        x = torch.from_numpy(x.detach().numpy() * 2.0)
+        for b in self.layers:
+            x = b(x)
+        return x
+
+    def example_inputs(self, batch=B, seq=S):
+        return (torch.randn(batch, seq, self.d),)
+
+
 ZOO = {
     "ToyTransformer": ToyTransformer,
     "OpaqueNames": OpaqueNames,
     "AttrStack": AttrStack,
     "AmbiguousShapes": AmbiguousShapes,
     "HiddenInForward": HiddenInForward,
+    "ShapeBranch": ShapeBranch,
+    "DataDependentBranch": DataDependentBranch,
+    "CustomPyOp": CustomPyOp,
 }

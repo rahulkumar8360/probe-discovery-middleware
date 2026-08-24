@@ -76,3 +76,27 @@ those models. Untested - no zoo model exercises it.
 
 Cross-attention or KV-cached attention where the two trailing dims differ is not
 rejected as an attention-score tensor.
+
+## L11 - the fx fallback tier is never exercised (Phase 3)
+
+torch.export succeeded on every zoo model that symbolic_trace could handle, plus
+one it could not (ShapeBranch). No model reaches tier 2, so that code path is
+implemented and ordering-tested but never actually run. Effectively untested.
+
+## L12 - the first add in a stack can fall out of its own pattern group (Phase 3)
+
+The window hash includes preceding ops; the first add has fewer, so it can hash
+differently and be dropped. Visible on HiddenInForward (3 of 4 adds grouped).
+Would silently drop layer 0 on a model that otherwise succeeds. Needs a targeted
+test before trusting Phase 3 on real checkpoints.
+
+## L13 - fx probes the module that OWNS the residual add, not the add (Phase 3)
+
+Hooking layers.0 reads layers.0's output, which equals the add's output only
+because Block.forward returns it directly. A block doing anything after the add
+makes these different tensors, with no warning.
+
+## L14 - residual add detection is string matching (Phase 3)
+
+`"add" in str(node.target)` also matches addmm, add_, baddbmm. The shape and
+arity checks filter them today, but this is not op identity.
