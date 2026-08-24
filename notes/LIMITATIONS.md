@@ -39,7 +39,14 @@ Nothing in the zoo shares weights or loops a layer, so "one probe per layer in
 layer order" is unambiguous here. Weight-tied or recurrent stacks would fire one
 hook multiple times per forward and break the index contract.
 
-## L5 - allclose assumes a single-tensor output (Phase 1, BLOCKER for Phase 7)
+## L5 - allclose assumes a single-tensor output  [CLOSED by equivalence.py]
+
+Resolved: equivalence.flatten()/diff() handle tensors, tuples, dicts and
+HF-style ModelOutput bundles, returning inf on mismatch rather than raising.
+Phase 5 must route all output comparison through equivalence.diff. Original
+text below.
+
+## L5 (original) - allclose assumes a single-tensor output (Phase 1)
 
 `module_tree.discover` compares `torch.allclose(baseline, probed)`. Any model
 returning a tuple or a dataclass output raises. That is every HF checkpoint,
@@ -100,3 +107,17 @@ makes these different tensors, with no warning.
 
 `"add" in str(node.target)` also matches addmm, add_, baddbmm. The shape and
 arity checks filter them today, but this is not op identity.
+
+## L15 - make_fx can report success and return a WRONG graph
+
+Measured on CustomPyOp: make_fx returned a graph with the traced values baked in
+as constants. It reproduces the traced input exactly and ignores every other
+one. No error is raised. Any capture tier must be gated behind
+equivalence.check() at level 2 or above. See notes/EQUIVALENCE_NOTES.md.
+
+## L16 - equivalence sampling is not proof
+
+Level 2 uses three randn*3 resamples; jvp/vjp use one random direction; vjp uses
+.sum() as the loss. A capture wrong only on a narrow input region, or in a
+direction orthogonal to the probe, would pass. Tolerance is fixed at
+rtol=1e-4/atol=1e-5 and is wrong for fp16/bf16 (Phase 7 G4).
