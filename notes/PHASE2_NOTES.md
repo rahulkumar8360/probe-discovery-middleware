@@ -104,7 +104,7 @@ coin flip.
 | ToyTransformer | 0.95 | 0.80 | both work; chain stops at Phase 1 |
 | OpaqueNames | 0.95 | 0.80 | names irrelevant to both |
 | **AttrStack** | **False** | **0.80** | **Phase 2 recovers what Phase 1 refused** |
-| AmbiguousShapes | False | False | correct refusal |
+| AmbiguousShapes | **0.90** | False | module_tree picks a stream by param-count tiebreak; activation refuses |
 | HiddenInForward | False | False | no module fires at all |
 
 `AttrStack` is why this phase exists. Phase 1 rejects it because its children are

@@ -70,7 +70,7 @@ four in-block adds, so it lands in a different hash group.
 | ToyTransformer | 0.95 | 0.80 | 0.70 | all three agree on names |
 | OpaqueNames | 0.95 | 0.80 | 0.70 | |
 | AttrStack | False | 0.80 | 0.70 | |
-| **AmbiguousShapes** | False | **False** | **0.70** | **fx separates it** |
+| **AmbiguousShapes** | **0.90** | **False** | **0.70** | mt succeeds on a tiebreak; fx separates it on evidence |
 | **ShapeBranch** | 0.95 | 0.80 | **0.70** | symbolic_trace would fail |
 | HiddenInForward | False | False | **False** | captured, not attributable |
 | **CustomPyOp** | 0.95 | 0.80 | **0.70** | **needs strict=True** |

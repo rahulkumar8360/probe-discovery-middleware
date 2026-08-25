@@ -158,3 +158,25 @@ architectural cost of supporting module-less models.
 shape_general is False for every capture. Probes are valid only at the traced
 shape; a different batch or sequence length requires re-capture. Phase 6 must
 include the shape in the cache fingerprint.
+
+## L22 - module_tree succeeds on AmbiguousShapes, and only a tiebreak keeps it right
+
+CORRECTION. The Phase 2-4 notes, the README and the published architecture page
+all stated module_tree FAILS on AmbiguousShapes. It does not - it returns ok=True
+at 0.90. The model has two sibling groups of size 4 at the same depth:
+
+    4x Block under 'layers'  params=33664
+    4x Side  under 'side'    params=4224
+
+Both are contiguous and parameterised, so both survive filtering. The tie is
+broken by the third ranking key, parameter count, which happens to favour Block.
+That is arithmetic, not evidence: a side branch with more parameters than the
+real stack would be selected instead, at 0.90, and the chain would stop there and
+never reach fx, which separates them on actual residual-add structure.
+
+The 0.05 tie penalty is the only signal that anything was ambiguous. Options, in
+order of preference: (1) refuse on an unbroken size tie the way activation_shape
+does, (2) drop confidence far enough that the chain continues to fx.
+
+Logged rather than silently patched, because changing it moves AmbiguousShapes
+from module_tree to fx and rewrites Phase 5's chain table.

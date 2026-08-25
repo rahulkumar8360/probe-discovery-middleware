@@ -34,16 +34,19 @@ only identity it can offer, and that is not a module path.
 |---|---|---|---|---|---|
 | ToyTransformer | 0.95 | 0.80 | 0.70 | 0.55 | make_fx |
 | OpaqueNames | 0.95 | 0.80 | 0.70 | 0.55 | make_fx |
-| AttrStack | ✗ | 0.80 | 0.70 | 0.55 | make_fx |
-| AmbiguousShapes | ✗ | ✗ | 0.70 | 0.55 | make_fx |
+| AttrStack | fail | 0.80 | 0.70 | 0.55 | make_fx |
+| AmbiguousShapes | 0.90 | fail | 0.70 | 0.55 | make_fx |
 | ShapeBranch | 0.95 | 0.80 | 0.70 | 0.55 | make_fx |
-| **HiddenInForward** | ✗ | ✗ | ✗ | **0.55** | **make_fx** |
+| **HiddenInForward** | fail | fail | fail | **0.55** | **make_fx** |
 | CustomPyOp | 0.95 | 0.80 | 0.70 | 0.55 | dispatch |
-| DataDependentBranch | 0.95 | 0.80 | ✗ | 0.50 | dispatch |
-| **OpaqueDynamic** | ✗ | ✗ | ✗ | **0.50** | **dispatch** |
+| DataDependentBranch | 0.95 | 0.80 | fail | 0.50 | dispatch |
+| **OpaqueDynamic** | fail | fail | fail | **0.50** | **dispatch** |
 
 **Every model in the zoo now gets probe points.** The two nothing else reaches —
 `HiddenInForward` and `OpaqueDynamic` — are handled here.
+
+(The `AmbiguousShapes` module_tree entry reads 0.90, not a failure — see L22 in
+LIMITATIONS.md. Earlier drafts of this table wrongly showed it as failing.)
 
 ## The equivalence gate finally fires
 
@@ -108,6 +111,14 @@ OpaqueDynamic        False    branches on x.sum() > 0
 When false, the op index is not a usable identity — the same probe point lands
 somewhere else on the next input, so **the config cannot be cached**. Phase 6
 must refuse to cache these. Costs 0.05 confidence.
+
+## `insert_probes(..., store=)`
+
+Discovery calls it with `store="shape"` so a discovery pass records metadata only
+and can never retain activation memory. Phase 5's `attach_probes` calls it with
+`store="tensor"`, because reading the activation is the entire point of a live
+probe. The distinction is deliberate: the metadata-only rule applies to
+discovery, not to attached probes.
 
 ## Limitations
 

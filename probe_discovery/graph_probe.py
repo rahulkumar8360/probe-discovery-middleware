@@ -28,11 +28,17 @@ CEILING = MAX_CONFIDENCE[METHOD]
 DISPATCH_PENALTY = 0.05      # runtime probes have no stable name
 
 
-def insert_probes(gm, nodes, sink):
-    """Insert a recording call after each node. Returns the rewritten module."""
+def insert_probes(gm, nodes, sink, store="shape"):
+    """Insert a recording call after each node. Returns the rewritten module.
+
+    store="shape" records metadata only - used during discovery, so a discovery
+    pass can never retain activation memory. store="tensor" records the detached
+    activation, which is what a live probe is for.
+    """
+    keep = (lambda t: t.detach()) if store == "tensor" else (lambda t: tuple(t.shape))
     for i, node in enumerate(nodes):
         def record(t, i=i):
-            sink[i] = tuple(t.shape)
+            sink[i] = keep(t)
             return t
         with gm.graph.inserting_after(node):
             probe = gm.graph.call_function(record, (node,))

@@ -20,10 +20,28 @@ ceiling so the chain is monotone and a single threshold is meaningful:
 Pass mark is `CONFIDENCE_THRESHOLD = 0.5`. Autograd's ceiling sits below it by
 design: it can report an observation, never authorise attaching a probe.
 
+## Use
+
+```python
+from probe_discovery.orchestrator import discover, attach_probes, detach_probes
+
+config = discover(model, example_inputs)
+probes = attach_probes(model, config, example_inputs)
+
+probes.runner(*example_inputs)     # NOT model(...) - see below
+probes.reads[2]                    # the (B, S, D) tensor at layer 2
+
+detach_probes(probes)
+```
+
+**Always call `probes.runner`.** For module-hook probes it *is* the model. For
+graph probes it is a verified rewrite, and calling the model directly produces
+zero reads and no error.
+
 ## Run
 
 ```
-python demo.py            # discovery on the four test models
+python demo.py            # the middleware on all nine test models
 python -m pytest tests/ -q
 ```
 
@@ -33,9 +51,9 @@ Both must be run from the repo root.
 
 ```
 probe_discovery/  contract.py  equivalence.py  module_tree.py  activation.py
-                  graph_fx.py  graph_probe.py  test_models.py
-tests/            test_phase0.py .. test_phase4.py  test_equivalence.py
-notes/            LIMITATIONS.md  PHASE1_NOTES.md .. PHASE4_NOTES.md
+                  graph_fx.py  graph_probe.py  orchestrator.py  test_models.py
+tests/            test_phase0.py .. test_phase5.py  test_equivalence.py
+notes/            LIMITATIONS.md  PHASE1_NOTES.md .. PHASE5_NOTES.md
                   EQUIVALENCE_NOTES.md
 ```
 
@@ -46,7 +64,7 @@ notes/            LIMITATIONS.md  PHASE1_NOTES.md .. PHASE4_NOTES.md
 | ToyTransformer | 0.95 | 0.80 | 0.70 |
 | OpaqueNames | 0.95 | 0.80 | 0.70 |
 | AttrStack | **False** | **0.80** | 0.70 |
-| AmbiguousShapes | False | **False** | **0.70** |
+| AmbiguousShapes | 0.90 | **False** | **0.70** |
 | ShapeBranch | 0.95 | 0.80 | 0.70 |
 | HiddenInForward | False | False | False |
 | DataDependentBranch | 0.95 | 0.80 | False |
@@ -57,7 +75,9 @@ earning its keep. `AttrStack`: Phase 1 refuses it (children named
 `block_a...block_d`, not `0...3`), Phase 2 recovers it by ignoring names.
 `AmbiguousShapes`: two streams with identical shape, count and spacing - Phase 2
 correctly refuses, and Phase 3 resolves it because only the real stream has a
-residual add. `HiddenInForward` defeats all three: Phase 3 captures its graph
+residual add. Phase 1 also answers here at 0.90, but only because an
+unbroken size tie is settled by parameter count rather than evidence -
+see L22 in notes/LIMITATIONS.md. `HiddenInForward` defeats all three: Phase 3 captures its graph
 cleanly but the adds belong to no module, so there is nothing to hook.
 
 `ToyTransformer` and `OpaqueNames` are structurally identical and differ only in
