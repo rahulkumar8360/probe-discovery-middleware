@@ -180,3 +180,15 @@ does, (2) drop confidence far enough that the chain continues to fx.
 
 Logged rather than silently patched, because changing it moves AmbiguousShapes
 from module_tree to fx and rewrites Phase 5's chain table.
+
+## L23 - the fingerprint sees structure, not behaviour (Phase 6)
+
+Two models with identical module trees but different forward() bodies produce
+the same fingerprint. Editing forward() without touching any module would serve
+a stale cached config. Catching it needs a graph hash, which only exists for
+capturable models.
+
+## L24 - MIDDLEWARE_VERSION is manual (Phase 6)
+
+Nothing derives it from the code. A behaviour change that should invalidate
+every cached config will not, unless someone remembers to bump the constant.

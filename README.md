@@ -45,15 +45,28 @@ python demo.py            # the middleware on all nine test models
 python -m pytest tests/ -q
 ```
 
+Discovery is cached so it runs once per model:
+
+```python
+from probe_discovery.cache import discover_cached
+
+config, source = discover_cached(model, example_inputs, "probe.json")
+```
+
+The fingerprint is weight-independent, so fine-tuning does not invalidate it;
+it does include input shape and dtype, because a traced graph is
+shape-specialised.
+
 Both must be run from the repo root.
 
 ## Layout
 
 ```
 probe_discovery/  contract.py  equivalence.py  module_tree.py  activation.py
-                  graph_fx.py  graph_probe.py  orchestrator.py  test_models.py
-tests/            test_phase0.py .. test_phase5.py  test_equivalence.py
-notes/            LIMITATIONS.md  PHASE1_NOTES.md .. PHASE5_NOTES.md
+                  graph_fx.py  graph_probe.py  orchestrator.py  cache.py
+                  test_models.py
+tests/            test_phase0.py .. test_phase6.py  test_equivalence.py
+notes/            LIMITATIONS.md  PHASE1_NOTES.md .. PHASE6_NOTES.md
                   EQUIVALENCE_NOTES.md
 ```
 
