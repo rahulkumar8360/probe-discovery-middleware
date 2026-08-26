@@ -41,9 +41,13 @@ zero reads and no error.
 ## Run
 
 ```
-python demo.py            # the middleware on all nine test models
+python demo.py            # the middleware on all 13 test models
+python report.py          # regenerate notes/FINAL_REPORT.md
 python -m pytest tests/ -q
 ```
+
+`106 passed, 5 skipped` on CPU. The 5 skips are the GPU section, which gates
+cleanly behind `torch.cuda.is_available()`.
 
 Discovery is cached so it runs once per model:
 
@@ -65,9 +69,10 @@ Both must be run from the repo root.
 probe_discovery/  contract.py  equivalence.py  module_tree.py  activation.py
                   graph_fx.py  graph_probe.py  orchestrator.py  cache.py
                   test_models.py
-tests/            test_phase0.py .. test_phase6.py  test_equivalence.py
-notes/            LIMITATIONS.md  PHASE1_NOTES.md .. PHASE6_NOTES.md
-                  EQUIVALENCE_NOTES.md
+tests/            test_phase0.py .. test_phase7.py  test_equivalence.py
+notes/            LIMITATIONS.md  FINAL_REPORT.md  EQUIVALENCE_NOTES.md
+                  PHASE1_NOTES.md .. PHASE7_NOTES.md
+report.py         regenerates notes/FINAL_REPORT.md
 ```
 
 ## Current result

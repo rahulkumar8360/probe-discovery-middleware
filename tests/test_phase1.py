@@ -74,12 +74,20 @@ def test_ranking_prefers_deeper_on_a_size_tie():
             return (torch.randn(2, 7, D),)
 
     m = TwoStacks().eval()
-    r = discover(m, m.example_inputs())
-    # both stacks are size 4 at the same depth: report the tie, do not hide it
-    assert r.ok and len(r.probe_points) == 4
-    assert any("tie" in w for w in r.warnings), r.warnings
-    assert r.confidence == 0.90, r.confidence   # 0.95 ceiling - 0.05 tie penalty
-    print(f"  size tie: reported and penalised -> conf={r.confidence:.2f}")
+    args = m.example_inputs()
+    r = discover(m, args)
+    # 8 Blocks exist but the best group holds 4: probing it would return half
+    # the layers. Refuse, and let the chain find the whole thing.
+    assert r.ok is False, r.reason
+    assert "fragment of a nested or split stack" in r.reason
+    assert "holds 8 Block modules in total" in r.reason
+
+    from probe_discovery.orchestrator import discover as chain
+    whole = chain(m, args)
+    assert whole.ok and len(whole.probe_points) == 8
+    assert [p.name for p in whole.probe_points] == (
+        [f"enc.{i}" for i in range(4)] + [f"dec.{i}" for i in range(4)])
+    print(f"  split stack refused by module_tree -> {whole.method} finds all 8")
 
 
 def test_expected_layers_hint():

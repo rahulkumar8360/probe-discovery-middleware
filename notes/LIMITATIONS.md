@@ -192,3 +192,32 @@ capturable models.
 
 Nothing derives it from the code. A behaviour change that should invalidate
 every cached config will not, unless someone remembers to bump the constant.
+
+## L25 - validation cannot detect a HALF answer (Phase 7)
+
+NestedStack: module_tree returned 2 of 4 layers at 0.90 and all four Phase 5
+validation checks passed - both probes fired, shapes agreed, output unchanged,
+no residue. Validation verifies the probe points you found; it can say nothing
+about the ones you missed. Fixed for this shape by requiring the winning group
+to account for every module of its type, but the general weakness stands.
+
+## L26 - a confidently wrong cheap method is never overruled (Phase 7)
+
+The chain stops at the first validated success, so activation_shape, fx and
+graph_probe all held the correct NestedStack answer and none of them ran.
+AmbiguousShapes still shows the weak form: module_tree wins at 0.90 on a
+parameter-count tiebreak (L22).
+
+## L27 - encoder/decoder models are now refused by module_tree (Phase 7)
+
+Side effect of the L25 fix. A model with enc(4) + dec(4) Blocks previously
+picked enc at 0.90 - half the layers. It now refuses and the chain returns all
+eight in execution order via activation_shape. Right for a sequential
+enc->dec; a judgement call for true cross-attention encoder-decoders.
+
+## L28 - hook registration order decides what a probe reads (Phase 7)
+
+Measured: a foreign forward hook registered BEFORE ours runs first and can
+rewrite the output; our probe then reads the rewritten value. That is exactly
+what an accelerate device-move hook does under device_map="auto". Documented
+fact, not an assumption - but the sharded-model half of G3 is still untested.

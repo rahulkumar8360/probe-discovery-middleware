@@ -71,6 +71,9 @@ def _candidates(model, records):
             others = [p for t, ps in paths.items() if t != tname for p in ps]
             if others and _nested_in(paths[tname], others):
                 continue                          # inner module; a coarser one exists
+            if len(set(paths[tname])) != len(paths[tname]):
+                continue                          # a module firing twice cannot
+                                                  # occupy two layer indices
 
             orders = sorted(r["order"] for r in rs)
             even = _evenness(orders)

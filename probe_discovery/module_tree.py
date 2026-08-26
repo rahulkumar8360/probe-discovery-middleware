@@ -163,6 +163,18 @@ def discover(model, example_inputs, expected_layers=None):
                         "exposes no repeated structure")
 
     best = kept[0]
+
+    # The winning group must account for EVERY module of its type. If more exist
+    # elsewhere, this group is a fragment - a nested or split stack - and probing
+    # it would silently return a subset of the layers.
+    same_type = sum(1 for _, mod in model.named_modules()
+                    if type(mod).__name__ == best["type_name"])
+    if same_type > best["size"]:
+        return finalize(METHOD, [], 0.0,
+                        f"{_describe(best)} but the model holds {same_type} "
+                        f"{best['type_name']} modules in total; this group is a "
+                        "fragment of a nested or split stack, not the whole stack")
+
     if len(kept) > 1 and kept[1]["size"] == best["size"]:
         warnings.append(f"tie on size: also found {_describe(kept[1])}")
 

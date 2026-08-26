@@ -106,15 +106,21 @@ def test_container_variable_isolated():
     print(f"  container isolated: {len(c)} nodes vs {len(a)}, no ModuleList, names readable")
 
 
+FOUR_LAYER = ["ToyTransformer", "OpaqueNames", "AttrStack", "AmbiguousShapes",
+              "ShapeBranch", "DataDependentBranch", "CustomPyOp", "NestedStack",
+              "SequentialStack"]
+
+
 def test_all_stacks_are_4_layers():
-    for name, cls in ZOO.items():
-        m = cls()
-        if hasattr(m, "w_in"):            # module-less models: count weights
-            assert len(m.w_in) == 4, name
-            continue
-        blocks = [t for _, t in _tree(cls()) if t in ("Block", "Thing")]
+    for name in FOUR_LAYER:
+        blocks = [t for _, t in _tree(ZOO[name]()) if t in ("Block", "Thing")]
         assert len(blocks) == 4, (name, len(blocks))
-    print("  all stacks: 4 layers")
+    for name in ("HiddenInForward", "OpaqueDynamic"):   # module-less
+        assert len(ZOO[name]().w_in) == 4, name
+    assert len(ZOO["WeightTied"]().layers) == 3         # 3 modules, 4 applications
+    assert len(list(ZOO["NothingToFind"]().children())) == 1
+    print(f"  {len(FOUR_LAYER)} four-layer stacks, 2 module-less, "
+          "WeightTied 3 modules, NothingToFind 1")
 
 
 def test_determinism():

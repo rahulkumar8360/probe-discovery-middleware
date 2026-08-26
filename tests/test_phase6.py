@@ -86,7 +86,7 @@ def test_save_refuses_an_uncacheable_config(tmp_path):
 
 def test_every_other_zoo_model_is_cacheable():
     for name in ZOO:
-        if name == "OpaqueDynamic":
+        if name in ("OpaqueDynamic", "NothingToFind"):
             continue
         m = ZOO[name]().eval()
         ok, why = cacheable(discover(m, m.example_inputs()))

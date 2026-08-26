@@ -254,6 +254,75 @@ class OpaqueDynamic(nn.Module):
         return (torch.randn(batch, seq, self.d),)
 
 
+# --- structural variants (Phase 7) ------------------------------------------
+
+class NestedStack(nn.Module):
+    """Blocks two levels deep: blocks.0.0 .. blocks.1.1. Four layers total."""
+
+    def __init__(self, d=D):
+        super().__init__()
+        self.d = d
+        self.blocks = nn.ModuleList(
+            [nn.ModuleList([Block(d) for _ in range(2)]) for _ in range(2)]
+        )
+
+    def forward(self, x):
+        for pair in self.blocks:
+            for b in pair:
+                x = b(x)
+        return x
+
+    def example_inputs(self, batch=B, seq=S):
+        return (torch.randn(batch, seq, self.d),)
+
+
+class SequentialStack(nn.Module):
+    """nn.Sequential. Children are 0..3, same as a ModuleList."""
+
+    def __init__(self, n_layers=N_LAYERS, d=D):
+        super().__init__()
+        self.d = d
+        self.seq = nn.Sequential(*[Block(d) for _ in range(n_layers)])
+
+    def forward(self, x):
+        return self.seq(x)
+
+    def example_inputs(self, batch=B, seq=S):
+        return (torch.randn(batch, seq, self.d),)
+
+
+class WeightTied(nn.Module):
+    """Three blocks, four layer applications: layers.0 runs twice."""
+
+    def __init__(self, d=D):
+        super().__init__()
+        self.d = d
+        self.layers = nn.ModuleList([Block(d) for _ in range(3)])
+
+    def forward(self, x):
+        for b in self.layers:
+            x = b(x)
+        return self.layers[0](x)
+
+    def example_inputs(self, batch=B, seq=S):
+        return (torch.randn(batch, seq, self.d),)
+
+
+class NothingToFind(nn.Module):
+    """One linear. No repetition, no residual add. EVERY method must fail."""
+
+    def __init__(self, d=D):
+        super().__init__()
+        self.d = d
+        self.only = nn.Linear(d, d)
+
+    def forward(self, x):
+        return self.only(x)
+
+    def example_inputs(self, batch=B, seq=S):
+        return (torch.randn(batch, seq, self.d),)
+
+
 ZOO = {
     "ToyTransformer": ToyTransformer,
     "OpaqueNames": OpaqueNames,
@@ -264,4 +333,8 @@ ZOO = {
     "DataDependentBranch": DataDependentBranch,
     "CustomPyOp": CustomPyOp,
     "OpaqueDynamic": OpaqueDynamic,
+    "NestedStack": NestedStack,
+    "SequentialStack": SequentialStack,
+    "WeightTied": WeightTied,
+    "NothingToFind": NothingToFind,
 }
